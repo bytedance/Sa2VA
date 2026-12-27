@@ -482,7 +482,7 @@ class PositionEmbeddingRandom(nn.Module):
         """Positionally encode points that are normalized to [0,1]."""
         # assuming coords are in [0, 1]^2 square and have d_1 x ... x d_n x 2 shape
         coords = 2 * coords - 1
-        coords = coords @ self.positional_encoding_gaussian_matrix
+        coords = coords @ self.positional_encoding_gaussian_matrix.to(dtype=coords.dtype)
         coords = 2 * np.pi * coords
         # outputs d_1 x ... x d_n x C shape
         return torch.cat([torch.sin(coords), torch.cos(coords)], dim=-1)
@@ -3831,6 +3831,11 @@ class VQEmebedding(nn.Embedding):
 
         inputs_flat = inputs.reshape(-1, embed_dim).contiguous()
 
+        if inputs_flat.dtype != codebook_t.dtype:
+            dtype = torch.promote_types(inputs_flat.dtype, codebook_t.dtype)
+            inputs_flat = inputs_flat.to(dtype)
+            codebook_t = codebook_t.to(dtype)
+
         inputs_norm_sq = inputs_flat.pow(2.).sum(dim=1, keepdim=True)
         codebook_t_norm_sq = codebook_t.pow(2.).sum(dim=0, keepdim=True)
         distances = torch.addmm(
@@ -4192,12 +4197,13 @@ class VQ_SAM2(PreTrainedModel):
             else:
                 loss_mask = self.loss_mask(pred_masks, gt_masks)
                 loss_dice = self.loss_dice(pred_masks, gt_masks)
-            loss += loss_mask + loss_dice
+            loss_recon = loss_mask + loss_dice
+            loss_quant = quant_loss * self.config.vq_loss_weight
             
             return VQ_SAM2ModelOutput(
-                loss=loss,
-                loss_recon=loss_mask+loss_dice,
-                loss_quant=quant_loss*self.config.vq_loss_weight,
+                loss=loss_recon + loss_quant,
+                loss_recon=loss_recon,
+                loss_quant=loss_quant,
                 pred_masks=pred_masks,
                 continues_mask_embeds=mask_embeds,
                 quant_mask_embeds=quant_mask_embeds,
